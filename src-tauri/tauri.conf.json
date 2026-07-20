@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Шустропись",
+  "version": "0.1.1",
+  "identifier": "com.smarttyper.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Шустропись",
+        "width": 1000,
+        "height": 700,
+        "minWidth": 800,
+        "minHeight": 550,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/android-chrome-192x192.png",
+      "icons/android-chrome-512x512.png",
+      "icons/apple-touch-icon.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "wix": {
+        "language": ["ru-RU"]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1QUY4MkU3ODA5MEM5NTQKUldSVXlaQ0E1NEt2bFdaYmQ2ZlRKd2doS3JKbE5rdTJiUStLQlMxV2N2eXU5NDFIdGc3REtuMCsK",
+      "endpoints": [
+        "https://admin.lichtlab.ru/shustropis.json"
+      ]
+    }
+  }
+}
