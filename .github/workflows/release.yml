@@ -2,7 +2,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v*' # Сборка запустится только при отправке тега, начинающегося с "v" (например, v0.1.1)
+      - 'v*'
 
 jobs:
   release:
@@ -29,17 +29,17 @@ jobs:
       - name: Install minisign
         shell: bash
         run: |
-            if [ "$RUNNER_OS" == "Windows" ]; then
-              choco install minisign -y
-            else
-              brew install minisign
-            fi
+          if [ "$RUNNER_OS" == "Windows" ]; then
+            choco install minisign -y
+          else
+            brew install minisign
+          fi
 
       - name: Install frontend dependencies
         run: npm install
 
       - name: Build and Release Tauri app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -50,5 +50,4 @@ jobs:
           releaseBody: 'Автоматическая сборка обновления.'
           releaseDraft: false
           prerelease: false
-
-          args: --bundles --verbose
+          args: --verbose
