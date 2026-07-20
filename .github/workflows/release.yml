@@ -51,4 +51,4 @@ jobs:
           releaseDraft: false
           prerelease: false
 
-          args: --bundle --verbose
+          args: --bundles --verbose
