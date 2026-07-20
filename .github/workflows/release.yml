@@ -26,6 +26,9 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
       - name: Install minisign
         shell: bash
         run: |
@@ -56,10 +59,17 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     steps:
-      - name: Download and rename latest.json
-        shell: bash
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download latest.json from Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -L -o shustropis.json https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/latest.json
+          # Автоматически скачиваем файл из релиза с нужными правами доступа
+          gh release download ${{ github.ref_name }} --pattern "latest.json"
+          # Меняем имя файла для сервера
+          mv latest.json shustropis.json
 
       - name: Copy shustropis.json to server
         uses: appleboy/scp-action@master
