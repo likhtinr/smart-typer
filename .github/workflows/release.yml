@@ -27,15 +27,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install minisign
+        shell: bash
         run: |
             if [ "$RUNNER_OS" == "Windows" ]; then
-            choco install minisign
+              choco install minisign -y
             else
-            brew install minisign
+              brew install minisign
             fi
-
-            - name: Install frontend dependencies
-              run: npm install
 
       - name: Install frontend dependencies
         run: npm install
