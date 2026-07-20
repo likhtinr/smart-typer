@@ -23,7 +23,7 @@
 import { ref, computed } from 'vue';
 import { check } from '@tauri-apps/plugin-updater';
 
-const props = defineProps<{ isOpen: boolean }>();
+defineProps<{ isOpen: boolean }>();
 const emit = defineEmits(['close']);
 
 const isChecking = ref(false);
