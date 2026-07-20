@@ -104,4 +104,40 @@ async function handleCheckUpdate() {
   font-size: 0.95em;
   color: #ccc;
 }
+
+/* Стили для кнопок */
+.primary-btn, .secondary-btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.primary-btn {
+  background-color: #007bff;
+  color: #ffffff;
+}
+
+.primary-btn:hover:not(:disabled) {
+  background-color: #0056b3;
+}
+
+.primary-btn:disabled {
+  background-color: #444;
+  color: #888;
+  cursor: not-allowed;
+}
+
+.secondary-btn {
+  background-color: #333;
+  color: #e0e0e0;
+}
+
+.secondary-btn:hover {
+  background-color: #444;
+  color: #ffffff;
+}
 </style>
