@@ -112,30 +112,41 @@ fn execute_replacement(rule: &ShortcutRule, actual_trigger_len: usize) {
     }
 
     // 2. Вставляем текст из буфера
-    if let Ok(mut clipboard) = Clipboard::new() {
-        let old_text = clipboard.get_text().unwrap_or_default();
-        let mut rng = rand::rng();
+        if let Ok(mut clipboard) = Clipboard::new() {
+            let old_text = clipboard.get_text().unwrap_or_default();
+            let mut rng = rand::rng();
 
-        // Берем случайную фразу как есть (без добавления пробела в строку)
-        let selected_content = rule.contents.choose(&mut rng).cloned().unwrap_or_default();
+            // Берем случайную фразу как есть (без добавления пробела в строку)
+            let selected_content = rule.contents.choose(&mut rng).cloned().unwrap_or_default();
 
-        let _ = clipboard.set_text(selected_content);
-        thread::sleep(Duration::from_millis(150));
-        let _ = enigo.key(Key::Shift, Direction::Press);
-        let _ = enigo.key(Key::Insert, Direction::Click);
-        let _ = enigo.key(Key::Shift, Direction::Release);
+            let _ = clipboard.set_text(selected_content);
+            thread::sleep(Duration::from_millis(150));
 
-        thread::sleep(Duration::from_millis(150));
-        let _ = clipboard.set_text(old_text); // Возвращаем старый буфер
+            // Кроссплатформенная вставка (Cmd+V для Mac, Ctrl+V для Windows/Linux)
+            #[cfg(target_os = "macos")]
+            {
+                let _ = enigo.key(Key::Meta, Direction::Press);
+                let _ = enigo.key(Key::Layout('v'), Direction::Click);
+                let _ = enigo.key(Key::Meta, Direction::Release);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = enigo.key(Key::Control, Direction::Press);
+                let _ = enigo.key(Key::Layout('v'), Direction::Click);
+                let _ = enigo.key(Key::Control, Direction::Release);
+            }
+
+            thread::sleep(Duration::from_millis(150));
+            let _ = clipboard.set_text(old_text); // Возвращаем старый буфер
+        }
+
+        // 3. ЛОГИКА ПРОБЕЛА: Эмулируем физическое нажатие клавиши Space
+        if rule.add_space {
+            // Даем системе микро-паузу, чтобы вставка точно завершилась
+            thread::sleep(Duration::from_millis(50));
+            let _ = enigo.key(Key::Space, Direction::Click);
+        }
     }
-
-    // 3. ЛОГИКА ПРОБЕЛА: Эмулируем физическое нажатие клавиши Space
-    if rule.add_space {
-        // Даем системе микро-паузу, чтобы вставка точно завершилась
-        thread::sleep(Duration::from_millis(50));
-        let _ = enigo.key(Key::Space, Direction::Click);
-    }
-}
 
 fn callback(event: Event, state: &AppState) {
     if let EventType::KeyPress(key) = event.event_type {
