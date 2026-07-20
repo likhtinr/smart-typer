@@ -1,13 +1,18 @@
 name: Release
-
 on:
   push:
     tags:
-      - "v*"
+      - 'v*'
 
 jobs:
   release:
-    runs-on: macos-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout repository
@@ -22,28 +27,27 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install minisign
-        run: brew install minisign
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" == "Windows" ]; then
+            choco install minisign -y
+          else
+            brew install minisign
+          fi
 
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Build Tauri
+      - name: Build and Release Tauri app
+        uses: tauri-apps/tauri-action@v2
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          npm run tauri build -- --verbose
-
-      - name: Show bundle directory
-        run: |
-          echo "=============================="
-          echo "Bundle contents"
-          echo "=============================="
-          find src-tauri/target/release/bundle -type f | sort
-
-      - name: Show updater files
-        run: |
-          echo "=============================="
-          echo "Searching updater files"
-          echo "=============================="
-          find src-tauri/target/release -name "*.sig" -o -name "*.json" -o -name "*.tar.gz"
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Shustropis ${{ github.ref_name }}'
+          releaseBody: 'Автоматическая сборка обновления.'
+          releaseDraft: false
+          prerelease: false
+          args: --verbose
