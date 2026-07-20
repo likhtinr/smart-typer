@@ -4,7 +4,8 @@ use arboard::Clipboard;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 use tauri_plugin_autostart::ManagerExt;
 use rand::seq::IndexedRandom;
-use rdev::{listen, Event, EventType};
+// Добавляем simulate и Key как RdevKey из rdev (чтобы не путать с enigo::Key)
+use rdev::{listen, simulate, Event, EventType, Key as RdevKey};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -48,8 +49,6 @@ struct AppStateData {
 }
 
 type AppState = Arc<Mutex<AppStateData>>;
-
-// --- ФУНКЦИИ ФАЙЛОВОЙ СИСТЕМЫ ---
 
 fn get_data_path(app: &AppHandle) -> PathBuf {
     let mut path = app.path().app_data_dir().expect("Не удалось найти папку данных");
@@ -112,54 +111,53 @@ fn execute_replacement(rule: &ShortcutRule, actual_trigger_len: usize) {
     }
 
     // 2. Вставляем текст из буфера
-        if let Ok(mut clipboard) = Clipboard::new() {
-            let old_text = clipboard.get_text().unwrap_or_default();
-            let mut rng = rand::rng();
+    if let Ok(mut clipboard) = Clipboard::new() {
+        let old_text = clipboard.get_text().unwrap_or_default();
+        let mut rng = rand::rng();
 
-            // Берем случайную фразу как есть (без добавления пробела в строку)
-            let selected_content = rule.contents.choose(&mut rng).cloned().unwrap_or_default();
+        let selected_content = rule.contents.choose(&mut rng).cloned().unwrap_or_default();
 
-            let _ = clipboard.set_text(selected_content);
-            thread::sleep(Duration::from_millis(150));
+        let _ = clipboard.set_text(selected_content);
+        thread::sleep(Duration::from_millis(150));
 
-            // Кроссплатформенная вставка (Cmd+V для Mac, Ctrl+V для Windows/Linux)
-            #[cfg(target_os = "macos")]
-            {
-                let _ = enigo.key(Key::Meta, Direction::Press);
-                let _ = enigo.key(Key::V, Direction::Click);
-                let _ = enigo.key(Key::Meta, Direction::Release);
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = enigo.key(Key::Control, Direction::Press);
-                let _ = enigo.key(Key::V, Direction::Click);
-                let _ = enigo.key(Key::Control, Direction::Release);
-            }
-
-            thread::sleep(Duration::from_millis(150));
-            let _ = clipboard.set_text(old_text); // Возвращаем старый буфер
-        }
-
-        // 3. ЛОГИКА ПРОБЕЛА: Эмулируем физическое нажатие клавиши Space
-        if rule.add_space {
-            // Даем системе микро-паузу, чтобы вставка точно завершилась
+        // ИСПОЛЬЗУЕМ RDEV ДЛЯ ФИЗИЧЕСКОГО НАЖАТИЯ CTRL+V / CMD+V
+        #[cfg(target_os = "macos")]
+        {
+            let _ = simulate(&EventType::KeyPress(RdevKey::MetaLeft));
+            let _ = simulate(&EventType::KeyPress(RdevKey::KeyV));
             thread::sleep(Duration::from_millis(50));
-            let _ = enigo.key(Key::Space, Direction::Click);
+            let _ = simulate(&EventType::KeyRelease(RdevKey::KeyV));
+            let _ = simulate(&EventType::KeyRelease(RdevKey::MetaLeft));
         }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = simulate(&EventType::KeyPress(RdevKey::ControlLeft));
+            let _ = simulate(&EventType::KeyPress(RdevKey::KeyV));
+            thread::sleep(Duration::from_millis(50));
+            let _ = simulate(&EventType::KeyRelease(RdevKey::KeyV));
+            let _ = simulate(&EventType::KeyRelease(RdevKey::ControlLeft));
+        }
+
+        thread::sleep(Duration::from_millis(150));
+        let _ = clipboard.set_text(old_text);
     }
+
+    // 3. ЛОГИКА ПРОБЕЛА
+    if rule.add_space {
+        thread::sleep(Duration::from_millis(50));
+        let _ = enigo.key(Key::Space, Direction::Click);
+    }
+}
 
 fn callback(event: Event, state: &AppState) {
     if let EventType::KeyPress(key) = event.event_type {
-
-        // Проверка на паузу
         {
             let data = state.lock().unwrap();
             if data.is_paused || data.is_window_focused {
-                            return;
-                        }
+                return;
+            }
         }
 
-        // Обработка Backspace
         if key == rdev::Key::Backspace {
             let mut data = state.lock().unwrap();
             data.buffer.pop();
@@ -186,7 +184,6 @@ fn callback(event: Event, state: &AppState) {
                         _ => rule.trigger.clone(),
                     };
 
-                    // Логика проверки регистра
                     let is_match = if rule.match_case {
                         data.buffer.ends_with(&actual_trigger)
                     } else {
@@ -197,8 +194,8 @@ fn callback(event: Event, state: &AppState) {
                         matched_rule = Some((rule.clone(), actual_trigger));
                         break;
                     }
-                } // <-- Теперь цикл закрывается правильно
-            } // <-- Отпускаем Mutex перед запуском нового потока
+                }
+            }
 
             if let Some((rule, actual_trigger)) = matched_rule {
                 let state_clone = Arc::clone(state);
@@ -229,65 +226,59 @@ fn main() {
             app.manage(Arc::new(Mutex::new(state)));
 
             let quit_i = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-                        let show_i = MenuItem::with_id(app, "show", "Настройки", true, None::<&str>)?;
-                        let pause_i = MenuItem::with_id(app, "pause_toggle", "Приостановить", true, None::<&str>)?;
-                        let menu = Menu::with_items(app, &[&show_i, &pause_i, &quit_i])?;
+            let show_i = MenuItem::with_id(app, "show", "Настройки", true, None::<&str>)?;
+            let pause_i = MenuItem::with_id(app, "pause_toggle", "Приостановить", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &pause_i, &quit_i])?;
 
-                        // Прямая инициализация без проблемного .with_id() как метода
-                        let tray = TrayIconBuilder::with_id("main_tray")
-                            .menu(&menu)
-                            .show_menu_on_left_click(false)
-                            .tooltip("Шустропись")
-                            .build(app)?;
+            let tray = TrayIconBuilder::with_id("main_tray")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .tooltip("Шустропись")
+                .build(app)?;
 
-                        if let Some(icon) = app.default_window_icon() {
-                            tray.set_icon(Some(icon.clone()))?;
-                        }
+            if let Some(icon) = app.default_window_icon() {
+                tray.set_icon(Some(icon.clone()))?;
+            }
 
-                        let pause_i_clone = pause_i.clone();
+            let pause_i_clone = pause_i.clone();
 
-                        // Обработка событий меню
-                        app.on_menu_event(move |app, event| {
-                                        if event.id() == "pause_toggle" {
-                                            let state_handle = app.state::<AppState>();
-                                            let mut data = state_handle.lock().unwrap();
-                                            data.is_paused = !data.is_paused;
+            app.on_menu_event(move |app, event| {
+                if event.id() == "pause_toggle" {
+                    let state_handle = app.state::<AppState>();
+                    let mut data = state_handle.lock().unwrap();
+                    data.is_paused = !data.is_paused;
 
-                                            // 4. Меняем текст кнопки в трее в зависимости от статуса
-                                            if data.is_paused {
-                                                let _ = pause_i_clone.set_text("Возобновить");
-                                            } else {
-                                                let _ = pause_i_clone.set_text("Приостановить");
-                                            }
+                    if data.is_paused {
+                        let _ = pause_i_clone.set_text("Возобновить");
+                    } else {
+                        let _ = pause_i_clone.set_text("Приостановить");
+                    }
 
-                                            // ОТПРАВЛЯЕМ СОБЫТИЕ ВО ФРОНТЕНД
-                                            let _ = app.emit("pause-status", data.is_paused);
-                                        }
-                                        if event.id() == "quit" {
-                                            std::process::exit(0);
-                                        }
-                                        if event.id() == "show" {
-                                            if let Some(w) = app.get_webview_window("main") {
-                                                let _ = w.show();
-                                                let _ = w.set_focus();
-                                            }
-                                        }
-                                    });
+                    let _ = app.emit("pause-status", data.is_paused);
+                }
+                if event.id() == "quit" {
+                    std::process::exit(0);
+                }
+                if event.id() == "show" {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+            });
 
-                        app.on_tray_icon_event(|app, event| {
-                                    // Если произошел клик левой кнопкой мыши и кнопку отпустили (Up)
-                                    if let TrayIconEvent::Click {
-                                        button: MouseButton::Left,
-                                        button_state: MouseButtonState::Up,
-                                        ..
-                                    } = event {
-                                        // Ищем окно и показываем его
-                                        if let Some(window) = app.get_webview_window("main") {
-                                            let _ = window.show();
-                                            let _ = window.set_focus(); // Выводим поверх всех окон
-                                        }
-                                    }
-                                });
+            app.on_tray_icon_event(|app, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            });
 
             let state_mutex = app.state::<AppState>().inner().clone();
             thread::spawn(move || {
@@ -297,22 +288,20 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![sync_rules, load_shortcuts, save_shortcuts, hide_window, toggle_pause, get_pause_status])
         .on_window_event(|window, event| {
-                    match event {
-                        // Прячем в трей при нажатии на крестик
-                        WindowEvent::CloseRequested { api, .. } => {
-                            window.hide().unwrap();
-                            api.prevent_close();
-                        }
-                        // Слушаем фокус окна
-                        WindowEvent::Focused(focused) => {
-                            if let Ok(mut data) = window.state::<AppState>().lock() {
-                                data.is_window_focused = *focused;
-                                data.buffer.clear(); // Сбрасываем память набранного текста при переключении окон
-                            }
-                        }
-                        _ => {}
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    window.hide().unwrap();
+                    api.prevent_close();
+                }
+                WindowEvent::Focused(focused) => {
+                    if let Ok(mut data) = window.state::<AppState>().lock() {
+                        data.is_window_focused = *focused;
+                        data.buffer.clear();
                     }
-                })
+                }
+                _ => {}
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
