@@ -26,6 +26,17 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install minisign
+        run: |
+            if [ "$RUNNER_OS" == "Windows" ]; then
+            choco install minisign
+            else
+            brew install minisign
+            fi
+
+            - name: Install frontend dependencies
+              run: npm install
+
       - name: Install frontend dependencies
         run: npm install
 
@@ -42,4 +53,4 @@ jobs:
           releaseDraft: false
           prerelease: false
 
-          args: --verbose
+          args: --bundle --verbose
