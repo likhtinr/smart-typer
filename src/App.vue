@@ -69,6 +69,9 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
   --hover-bg: #f0f0f0;
   --input-bg: #ffffff;
   --input-border: #d0d0d0;
+  --modal-bg: #f5f5f5;
+  --bg-color: #ffffff;
+  --text-color: #222222;
 }
 
 /* ТЕМНАЯ ТЕМА */
@@ -83,6 +86,9 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
   --hover-bg: #2d2d2d;
   --input-bg: #2a2a2a;
   --input-border: #444444;
+  --bg-color: #1e1e1e;
+  --text-color: #e0e0e0;
+  --modal-bg: #2a2a2a;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

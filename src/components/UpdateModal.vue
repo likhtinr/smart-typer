@@ -1,7 +1,11 @@
 <template>
   <div v-if="isOpen" class="modal-overlay" @click.self="closeModal">
     <div class="modal-content">
-      <h3>Обновление программы</h3>
+
+      <div class="modal-header">
+        <h3>Обновление программы</h3>
+        <span v-if="currentVersion" class="version-badge">v{{ currentVersion }}</span>
+      </div>
 
       <p v-if="statusMessage" class="status-text">{{ statusMessage }}</p>
 
@@ -20,12 +24,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { check } from '@tauri-apps/plugin-updater';
+import { getVersion } from '@tauri-apps/api/app';
 
 defineProps<{ isOpen: boolean }>();
 const emit = defineEmits(['close']);
 
+const currentVersion = ref('');
 const isChecking = ref(false);
 const isDownloading = ref(false);
 const statusMessage = ref('Нажмите кнопку, чтобы проверить наличие новых версий.');
@@ -36,8 +42,16 @@ const buttonText = computed(() => {
   return 'Проверить';
 });
 
+// Получаем текущую версию при монтировании компонента
+onMounted(async () => {
+  try {
+    currentVersion.value = await getVersion();
+  } catch (error) {
+    console.error('Не удалось получить текущую версию:', error);
+  }
+});
+
 function closeModal() {
-  // Сбрасываем стейт при закрытии (если не идет скачивание)
   if (!isDownloading.value) {
     statusMessage.value = 'Нажмите кнопку, чтобы проверить наличие новых версий.';
     emit('close');
@@ -80,32 +94,61 @@ async function handleCheckUpdate() {
   left: 0;
   width: 100vw;
   height: 100vh;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.6);
   display: flex;
   justify-content: center;
   align-items: center;
   z-index: 1000;
 }
+
+/* Динамический фон и цвет текста на основе переменных темы */
 .modal-content {
-  background: var(--bg-color, #1e1e1e);
+  background-color: var(--bg-color);
+  color: var(--text-color);
   padding: 20px 30px;
   border-radius: 8px;
-  min-width: 300px;
+  min-width: 350px;
   box-shadow: 0 4px 15px rgba(0,0,0,0.3);
 }
+
+/* Оформление шапки с версией */
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
+}
+
+h3 {
+  margin: 0;
+  color: var(--text-color); /* Жесткая привязка цвета текста заголовка */
+  font-size: 1.2em;
+}
+
+.version-badge {
+  background-color: #007bff;
+  color: #ffffff;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.status-text {
+  margin-top: 10px;
+  margin-bottom: 20px;
+  font-size: 0.95em;
+  color: var(--text-color);
+  opacity: 0.8; /* Делаем текст статуса чуть менее контрастным */
+}
+
+/* Стили кнопок */
 .actions {
   display: flex;
   gap: 10px;
-  margin-top: 20px;
   justify-content: flex-end;
 }
-.status-text {
-  margin-top: 15px;
-  font-size: 0.95em;
-  color: #ccc;
-}
 
-/* Стили для кнопок */
 .primary-btn, .secondary-btn {
   padding: 8px 16px;
   border-radius: 6px;
@@ -126,18 +169,18 @@ async function handleCheckUpdate() {
 }
 
 .primary-btn:disabled {
-  background-color: #444;
-  color: #888;
+  background-color: #888;
+  color: #ccc;
   cursor: not-allowed;
 }
 
+/* Второстепенная кнопка использует полупрозрачность для адаптации под тему */
 .secondary-btn {
-  background-color: #333;
-  color: #e0e0e0;
+  background-color: rgba(128, 128, 128, 0.2);
+  color: var(--text-color);
 }
 
 .secondary-btn:hover {
-  background-color: #444;
-  color: #ffffff;
+  background-color: rgba(128, 128, 128, 0.4);
 }
 </style>
