@@ -46,7 +46,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'Шустропись ${{ github.ref_name }}'
+          releaseName: 'Shustropis ${{ github.ref_name }}'
           releaseBody: 'Автоматическая сборка обновления.'
           releaseDraft: false
           prerelease: false
