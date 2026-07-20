@@ -126,13 +126,13 @@ fn execute_replacement(rule: &ShortcutRule, actual_trigger_len: usize) {
             #[cfg(target_os = "macos")]
             {
                 let _ = enigo.key(Key::Meta, Direction::Press);
-                let _ = enigo.key(Key::Unicode('v'), Direction::Click);
+                let _ = enigo.key(Key::V, Direction::Click);
                 let _ = enigo.key(Key::Meta, Direction::Release);
             }
             #[cfg(not(target_os = "macos"))]
             {
                 let _ = enigo.key(Key::Control, Direction::Press);
-                let _ = enigo.key(Key::Unicode('v'), Direction::Click);
+                let _ = enigo.key(Key::V, Direction::Click);
                 let _ = enigo.key(Key::Control, Direction::Release);
             }
 
