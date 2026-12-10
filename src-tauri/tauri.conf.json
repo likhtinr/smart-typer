@@ -10,18 +10,55 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
+        "label": "main",
         "title": "Шустропись",
         "width": 1000,
         "height": 700,
         "minWidth": 800,
         "minHeight": 550,
-        "resizable": true
+        "resizable": true,
+        "transparent": true,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "picker",
+        "title": "Панель фраз",
+        "width": 560,
+        "height": 440,
+        "minWidth": 420,
+        "minHeight": 320,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": true,
+        "shadow": true
+      },
+      {
+        "label": "ask",
+        "title": "Заполнение шаблона",
+        "width": 420,
+        "height": 340,
+        "minWidth": 360,
+        "minHeight": 260,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": true,
+        "shadow": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:* ws://127.0.0.1:*; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {
@@ -32,19 +69,28 @@
       "icons/android-chrome-192x192.png",
       "icons/android-chrome-512x512.png",
       "icons/apple-touch-icon.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns",
+      "icons/icon.png"
     ],
     "windows": {
       "wix": {
         "language": ["ru-RU"]
+      },
+      "nsis": {
+        "languages": ["Russian"],
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
       }
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERCQ0E0NTg0QkVGMkE5NDYKUldSR3FmSytoRVhLMjBwRGtKYUlBejBYR0dvOWJBTlpxb1dObk1tVStBWi8xK3RpMmoxbVB0cy8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk2NDFEQkYzMEQwMUU0RDYKUldUVzVBRU44OXRCbGg0MmJtOFBmWlFaWEdhSjdtVG54NVpWZFFrNnpmUVpUck1pbHZyMXNCOEQK",
       "endpoints": [
-        "https://admin.lichtlab.ru/shustropis.json"
+        "https://admin.lichtlab.ru/shustropis-v2.json"
       ]
     }
   }

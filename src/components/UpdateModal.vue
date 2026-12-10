@@ -1,88 +1,92 @@
 <template>
   <div v-if="isOpen" class="modal-overlay" @click.self="closeModal">
-    <div class="modal-content">
-
+    <div class="modal-content" role="dialog" aria-modal="true" :aria-label="t('update.title')">
       <div class="modal-header">
-        <h3>Обновление программы</h3>
+        <h3>{{ t('update.title') }}</h3>
         <span v-if="currentVersion" class="version-badge">v{{ currentVersion }}</span>
       </div>
-
-      <p v-if="statusMessage" class="status-text">{{ statusMessage }}</p>
-
+      <p class="status-text" role="status">
+        {{ t('update.' + status, { version: offer?.version }) }}
+      </p>
       <div class="actions">
-        <button
-            @click="handleCheckUpdate"
-            :disabled="isChecking || isDownloading"
-            class="primary-btn"
-        >
-          {{ buttonText }}
+        <button v-if="enabled" :disabled="busy" class="primary-btn" @click="run">
+          {{ t('update.' + (busy ? status : offer ? 'install' : 'check')) }}
         </button>
-        <button @click="closeModal" class="secondary-btn">Закрыть</button>
+        <button :disabled="busy" @click="closeModal" class="secondary-btn">
+          {{ t('common.close') }}
+        </button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { check } from '@tauri-apps/plugin-updater';
-import { getVersion } from '@tauri-apps/api/app';
+import { ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { getVersion } from '@tauri-apps/api/app'
+import { useI18n } from 'vue-i18n'
+import { flushAll, storage } from '../persistence'
 
-defineProps<{ isOpen: boolean }>();
-const emit = defineEmits(['close']);
-
-const currentVersion = ref('');
-const isChecking = ref(false);
-const isDownloading = ref(false);
-const statusMessage = ref('Нажмите кнопку, чтобы проверить наличие новых версий.');
-
-const buttonText = computed(() => {
-  if (isChecking.value) return 'Проверка...';
-  if (isDownloading.value) return 'Скачивание...';
-  return 'Проверить';
-});
-
-// Получаем текущую версию при монтировании компонента
-onMounted(async () => {
-  try {
-    currentVersion.value = await getVersion();
-  } catch (error) {
-    console.error('Не удалось получить текущую версию:', error);
-  }
-});
-
-function closeModal() {
-  if (!isDownloading.value) {
-    statusMessage.value = 'Нажмите кнопку, чтобы проверить наличие новых версий.';
-    emit('close');
-  }
-}
-
-async function handleCheckUpdate() {
-  try {
-    isChecking.value = true;
-    statusMessage.value = 'Подключение к серверу...';
-
-    const update = await check();
-
-    if (update) {
-      isChecking.value = false;
-      isDownloading.value = true;
-      statusMessage.value = `Найдена версия ${update.version}. Идет загрузка и установка...`;
-
-      await update.downloadAndInstall();
-
-      isDownloading.value = false;
-      statusMessage.value = 'Успешно! Перезапустите программу для применения обновления.';
-    } else {
-      isChecking.value = false;
-      statusMessage.value = 'У вас установлена самая актуальная версия.';
+const props = defineProps<{ isOpen: boolean }>()
+const emit = defineEmits(['close'])
+const { t } = useI18n()
+type Offer = { id: string; version: string }
+const currentVersion = ref(''),
+  status = ref('initial'),
+  enabled = ref(false),
+  busy = ref(false)
+const offer = ref<Offer | null>(null)
+watch(
+  () => props.isOpen,
+  async (open) => {
+    if (!open) return
+    offer.value = null
+    enabled.value = false
+    status.value = 'initial'
+    try {
+      currentVersion.value = await getVersion()
+      enabled.value = await invoke<boolean>('updates_enabled')
+      if (!enabled.value) status.value = 'disabled'
+    } catch {
+      status.value = 'error'
     }
-  } catch (error) {
-    console.error(error);
-    isChecking.value = false;
-    isDownloading.value = false;
-    statusMessage.value = 'Ошибка при проверке. Проверьте подключение к сети.';
+  },
+  { immediate: true },
+)
+function closeModal() {
+  if (!busy.value) emit('close')
+}
+async function run() {
+  if (!enabled.value || busy.value || storage.locked) return
+  busy.value = true
+  try {
+    if (!offer.value) {
+      status.value = 'checking'
+      offer.value = await invoke<Offer | null>('check_update')
+      status.value = offer.value ? 'found' : 'latest'
+      return
+    }
+    const id = offer.value.id
+    offer.value = null
+    storage.locked = true
+    status.value = 'saving'
+    try {
+      await flushAll()
+      status.value = 'downloading'
+      await invoke('install_update', { id })
+      status.value = 'success'
+    } finally {
+      storage.locked = false
+    }
+  } catch {
+    status.value =
+      status.value === 'saving'
+        ? 'saveFailed'
+        : status.value === 'downloading'
+          ? 'installFailed'
+          : 'error'
+  } finally {
+    busy.value = false
   }
 }
 </script>
@@ -108,7 +112,7 @@ async function handleCheckUpdate() {
   padding: 20px 30px;
   border-radius: 8px;
   min-width: 350px;
-  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
 }
 
 /* Оформление шапки с версией */
@@ -149,7 +153,8 @@ h3 {
   justify-content: flex-end;
 }
 
-.primary-btn, .secondary-btn {
+.primary-btn,
+.secondary-btn {
   padding: 8px 16px;
   border-radius: 6px;
   border: none;

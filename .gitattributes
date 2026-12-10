@@ -1,0 +1,3 @@
+tools/signing/proof.txt -text
+tools/signing/proof.signature text eol=lf
+tools/signing/retired.public text eol=lf

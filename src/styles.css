@@ -1,0 +1,186 @@
+/* ============================================================
+   ГЛОБАЛЬНЫЕ СТИЛИ «Шустропись»
+   - Шрифтовая пара с поддержкой кириллицы (Inter + JetBrains Mono)
+   - Акцентный цвет через CSS-переменные (настраивается в UI)
+   - Микроанимации
+   ============================================================ */
+
+:root {
+  /* --- ЦВЕТОВАЯ ПАЛИТРА (светлая тема по умолчанию) --- */
+  --bg-base: #f5f5f5;
+  --bg-panel: #ffffff;
+  --bg-sidebar: #fafafa;
+  --text-main: #202020;
+  --text-muted: #666666;
+  --border: #e0e0e0;
+  --hover-bg: #f0f0f0;
+  --input-bg: #ffffff;
+  --input-border: #d0d0d0;
+  --modal-bg: #f5f5f5;
+  --bg-color: #ffffff;
+  --text-color: #222222;
+
+  /* Акцент: переопределяется inline-стилем из localStorage (настройка в UI) */
+  --accent: #0078d4;
+  --accent-hover: #106ebe;
+  --accent-soft: rgba(0, 120, 212, 0.12);
+  --accent-contrast: #ffffff;
+
+  /* Радиусы и тайминги */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --t-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  --t-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* --- СЕТКА 4/8px (IDEAS.md §3 «Внешний вид») ---
+     Базовые шаги отступов: 4px для плотных элементов, 8px — основной шаг.
+     Контейнерные отступы (панели, модалки, секции) обязаны брать значения
+     отсюда; «штучные» 1-2px поправки (оптические) допустимы без переменной. */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 40px;
+  --sp-8: 48px;
+}
+
+/* ТЕМНАЯ ТЕМА */
+[data-theme='dark'] {
+  --bg-base: #181818;
+  --bg-panel: #202020;
+  --bg-sidebar: #1e1e1e;
+  --text-main: #e0e0e0;
+  --text-muted: #a0a0a0;
+  --border: #333333;
+  --hover-bg: #2d2d2d;
+  --input-bg: #2a2a2a;
+  --input-border: #444444;
+  --bg-color: #1e1e1e;
+  --text-color: #e0e0e0;
+  --modal-bg: #2a2a2a;
+}
+
+/* Базовые стили для всех окон */
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-base);
+  color: var(--text-main);
+}
+
+/* picker/ask — прозрачные окна с нативным стеклом: фон рисуется панелью */
+html.window-picker, html.window-picker body,
+html.window-ask, html.window-ask body {
+  background-color: transparent;
+}
+
+/* Главное окно: прозрачный фон только если нативное стекло применилось */
+html.native-glass, html.native-glass body {
+  background-color: transparent;
+}
+
+/* Шрифтовая пара с качественной кириллицей.
+   --app-font переопределяется из localStorage (настройка «Вид → Шрифт»,
+   см. font.ts); дефолт — Inter. */
+* {
+  font-family: var(--app-font, 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif);
+}
+
+code, kbd, .mono {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+}
+
+/* --- МИКРОАНИМАЦИИ --- */
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { box-shadow: 0 0 0 0 var(--accent-soft); }
+  50% { box-shadow: 0 0 0 4px transparent; }
+}
+
+.anim-fade-in { animation: fade-in var(--t-normal) both; }
+.anim-slide-up { animation: slide-up var(--t-normal) both; }
+.anim-pop-in { animation: pop-in var(--t-fast) both; }
+
+/* Vue Transition: общий fade для появления элементов списка */
+.list-fade-enter-active { transition: all var(--t-fast); }
+.list-fade-leave-active { transition: all var(--t-fast); position: absolute; }
+.list-fade-enter-from,
+.list-fade-leave-to { opacity: 0; transform: translateX(-6px); }
+.list-fade-move { transition: transform var(--t-fast); }
+
+/* Модальные окна */
+.modal-fade-enter-active,
+.modal-fade-leave-active { transition: opacity var(--t-fast); }
+.modal-fade-enter-from,
+.modal-fade-leave-to { opacity: 0; }
+
+.modal-scale-enter-active { transition: all var(--t-normal); }
+.modal-scale-leave-active { transition: all var(--t-fast); }
+.modal-scale-enter-from { opacity: 0; transform: scale(0.94) translateY(10px); }
+.modal-scale-leave-to { opacity: 0; transform: scale(0.98); }
+
+/* Кнопки с аккуратным нажатием */
+button {
+  transition: background-color var(--t-fast), color var(--t-fast),
+    border-color var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast);
+}
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input, textarea, select {
+  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+}
+
+/* Плавная смена темы (при переключении light/dark) */
+html.theme-transition,
+html.theme-transition * {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease !important;
+}
+
+/* Скроллбары в стиле акцента */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--border, #c8c8c8);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--accent);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Выделение текста акцентным */
+::selection {
+  background-color: var(--accent-soft);
+  color: inherit;
+}

@@ -27,3 +27,11 @@ dist-ssr
 shustropis
 shustropis.pub
 *.sig
+*.key
+*.dpapi
+*.key.pub
+*.pfx
+*.p12
+.env
+.env.*
+!.env.example

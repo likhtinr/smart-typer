@@ -1,0 +1,1 @@
+Shustropis updater v2 signature test. This is not an installer.
