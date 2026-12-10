@@ -1933,6 +1933,13 @@ fn main() {
                 }
             });
 
+            // Tauri normally opens configured windows before setup. A fast bundled
+            // frontend can invoke open_storage while the next WebView is being
+            // created. Register all shared state first, then open the windows.
+            for config in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+            }
+
             let state_mutex = app.state::<AppState>().inner().clone();
             let app_handle = app.handle().clone();
             #[cfg(windows)] guard::monitor(state_mutex.clone());
@@ -2036,6 +2043,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_wait_for_storage_setup() {
+        let config: tauri::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = &config.app.windows;
+        assert!(windows.iter().any(|w| w.label == "main"));
+        for window in windows {
+            assert!(!window.create, "{} would start before storage is ready", window.label);
+        }
+    }
 
     fn rule(trigger: &str, activation: &str, match_case: bool) -> ShortcutRule {
         ShortcutRule {
