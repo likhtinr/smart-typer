@@ -35,3 +35,8 @@ shustropis.pub
 .env
 .env.*
 !.env.example
+
+# Local planning and announcement drafts
+/IDEAS.md
+/PLAN.md
+/POST.md
