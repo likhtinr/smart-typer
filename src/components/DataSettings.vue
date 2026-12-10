@@ -29,6 +29,7 @@
       <template v-else-if="mode !== 'privacy'">
         <p>{{ t('data.' + mode + 'Help') }}</p>
         <p v-if="saving" class="warning">{{ t('data.plain') }}</p>
+        <p v-if="saving && store.shortcuts.some(r => r.screenshots?.length && (mode === 'backup' || !r.isDeleted))" class="warning">{{ t('shots.export') }}</p>
         <template v-if="review">
           <strong class="name">{{ review.filename }}</strong>
           <p>{{ t('data.count', { rules: review.rules.length, folders: review.folders }) }}</p>
@@ -57,7 +58,9 @@
               <summary>
                 {{ riskyIds.has(rule.id) ? '⚠ ' : '' }}{{ keyOf(rule) }} · {{ rule.description }}
                 {{ rule.isDeleted ? '(' + t('data.trash') + ')' : '' }}
+                <span v-if="rule.screenshots?.length"> · {{ t('shots.title') }} ({{ rule.screenshots.length }})</span>
               </summary>
+              <img v-for="(shot,i) in rule.screenshots" :key="'img'+i" :src="'data:image/png;base64,'+shot" :alt="t('shots.title')+' '+(i+1)" loading="lazy" style="max-width:100%;max-height:240px" />
               <pre v-for="(value, i) in rule.contents" :key="i">{{ value }}</pre>
             </details>
           </div>

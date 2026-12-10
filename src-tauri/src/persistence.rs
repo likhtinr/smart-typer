@@ -50,6 +50,7 @@ pub(super) fn validate_rules(rules: &[ShortcutRule]) -> Res<()> {
 }
 // Grandfather unchanged legacy fields so they cannot block unrelated edits.
 fn validate_changes(rules: &[ShortcutRule], previous: &[ShortcutRule]) -> Res<()> {
+    images::check_total(rules)?;
     let old: HashMap<_, _> = previous.iter().map(|r| (&r.id, r)).collect();
     let mut ids = HashSet::new();
     for r in rules {
@@ -82,6 +83,8 @@ pub fn save_rules(app: AppHandle, rules: Vec<ShortcutRule>, folders: Vec<Folder>
     let mut s = lock(&state)?;
     s.buffer.clear();
     s.generation = s.generation.wrapping_add(1);
+    #[cfg(windows)]
+    delivery::cancel_render();
     s.rules = rules;
     s.folders = folders;
     Ok(())
@@ -97,6 +100,8 @@ pub fn sync_vars(app: AppHandle, vars: Vec<UserVar>) -> Res<()> {
     s.vars = vars_map(&vars);
     s.buffer.clear();
     s.generation = s.generation.wrapping_add(1);
+    #[cfg(windows)]
+    delivery::cancel_render();
     s.raw_vars = vars;
     Ok(())
 }
@@ -188,6 +193,10 @@ impl Drop for Insertion {
 pub fn prepare_exit(d: &mut Disk, state: &AppState, discard: bool) -> Res<()> {
     if d.active != 0 {
         return Err("Завершается вставка. Повторите выход через секунду.".into());
+    }
+    #[cfg(windows)]
+    if delivery::has_backup() {
+        return Err(delivery::PENDING.into());
     }
     if !discard {
         flush_stats(d, state)?;

@@ -38,7 +38,7 @@ jobs:
             throw Error('Tag, package and application versions must agree')
           const [a,b,c] = v.split('.').map(Number)
           if (!(a>0 || b>1 || (b===1 && c>28))) throw Error('Choose a version newer than 0.1.28')
-          if (cfg.plugins.updater.endpoints.join() !== 'https://admin.lichtlab.ru/shustropis-v2.json' || !cfg.bundle.createUpdaterArtifacts)
+          if (cfg.plugins.updater.endpoints.join() !== 'https://github.com/likhtinr/smart-typer/releases/latest/download/latest.json' || !cfg.bundle.createUpdaterArtifacts)
             throw Error('Unexpected updater configuration')
           NODE
           git ls-files | node -e "if (require('fs').readFileSync(0,'utf8').split(/\\r?\\n/).some(s=>/(^|\\/)shustropis$|\\.(key|dpapi|pfx|p12)$/i.test(s))) process.exit(1)"
@@ -69,6 +69,6 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Shustropis ${{ github.ref_name }}"
-          releaseBody: "Draft for manual verification."
+          releaseBody: "Черновик для ручной проверки."
           releaseDraft: true
           prerelease: false

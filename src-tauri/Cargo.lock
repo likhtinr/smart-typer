@@ -3771,13 +3771,14 @@ checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 
 [[package]]
 name = "smart-typer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "chrono",
  "enigo",
  "minisign-verify",
+ "png 0.17.16",
  "rand 0.10.1",
  "rdev",
  "serde",

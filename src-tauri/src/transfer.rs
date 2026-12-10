@@ -461,6 +461,19 @@ mod tests {
         }
     }
     #[test]
+    fn screenshots_survive_both_exports_and_invalid_import_is_rejected() {
+        let mut db = sample();
+        let image = crate::images::test_png();
+        db.rules[0].screenshots = parse(&encode(&vec![&image]).unwrap()).unwrap();
+        let full = db.clone().export(true).unwrap();
+        let share = db.clone().export(false).unwrap();
+        for rules in [decode_backup(&full).unwrap().rules, decode_shared(&share).unwrap().1] {
+            assert_eq!(encode(&rules[0].screenshots).unwrap(), encode(&vec![&image]).unwrap());
+        }
+        assert!(decode_backup(&full.replace(&image, "broken")).is_err());
+        assert!(decode_shared(&share.replace(&image, "broken")).is_err());
+    }
+    #[test]
     fn full_and_share_have_different_contents() {
         let db = sample();
         let full = db.clone().export(true).unwrap();
@@ -538,7 +551,9 @@ mod tests {
         disk.open().unwrap();
         let old = disk.snapshot("daily").unwrap();
         let empty = decode_backup(&read_file(&old).unwrap()).unwrap();
-        let db = sample();
+        let mut db = sample();
+        let image = crate::images::test_png();
+        db.rules[0].screenshots = parse(&encode(&vec![&image]).unwrap()).unwrap();
         disk.fail_after = Some(2);
         assert!(db.write(&mut disk, true).is_err());
         let mut disk = Disk::new(root.clone());
@@ -559,6 +574,7 @@ mod tests {
         assert_eq!(data.counters["n"], 9007199254740993);
         assert_eq!(data.stats.per_rule["a"].count, 24);
         assert!(data.library.rules[1].is_deleted);
+        assert_eq!(encode(&data.library.rules[0].screenshots).unwrap(), encode(&vec![image]).unwrap());
         assert_eq!(data.library.variables.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }

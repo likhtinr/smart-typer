@@ -17,6 +17,7 @@ export interface ShortcutRule {
   trigger: string;
   description: string;
   contents: string[];
+  screenshots?: string[];
   activation: string;
   delay: number;
   addSpace: boolean;
@@ -25,6 +26,11 @@ export interface ShortcutRule {
   isDeleted: boolean;
   /** Привязка к папке (PLAN.md 4.1); null/undefined — «Без папки». */
   folderId: string | null;
+}
+
+export function fitsImages(rules: ShortcutRule[], extra: string[]) {
+  const size = (items: string[]) => items.reduce((n, item) => n + item.length, 0)
+  return rules.reduce((n, rule) => n + size(rule.screenshots || []), size(extra)) <= 16 * 1024 * 1024
 }
 
 export interface Folder {
@@ -202,6 +208,10 @@ export const store = reactive({
   duplicateShortcut() {
     const src = this.activeShortcut;
     if (!src) return;
+    if (!fitsImages(this.shortcuts, src.screenshots || [])) {
+      window.alert(t('shots.total'))
+      return
+    }
     const copy: ShortcutRule = {
       ...JSON.parse(JSON.stringify(src)),
       id: crypto.randomUUID(),

@@ -1,5 +1,18 @@
 <template>
   <div class="app-container">
+    <section v-if="pendingClipboard" class="disk-alert" role="alert">
+      <p>{{ t('clipRecovery.notice', { count: pendingClipboard }) }}</p>
+      <p v-if="clipError">{{ clipError }}</p>
+      <template v-if="clipChoice===null">
+        <button @click="clipChoice=false">{{ t('clipRecovery.restore') }}</button>
+        <button @click="clipChoice=true">{{ t('clipRecovery.remove') }}</button>
+      </template>
+      <template v-else>
+        <p>{{ t(clipChoice ? 'clipRecovery.forget' : 'clipRecovery.replace') }}</p>
+        <button :disabled="clipBusy" @click="resolveClip">{{ t(clipChoice ? 'clipRecovery.remove' : 'clipRecovery.restore') }}</button>
+        <button :disabled="clipBusy" @click="clipChoice=null">{{ t('common.cancel') }}</button>
+      </template>
+    </section>
     <section v-if="!storage.ready" class="disk-alert" role="alert">
       <p>{{ storage.loading ? t('disk.loading') : t('disk.blocked') }}</p>
       <p>{{ storage.loadError }}</p>
@@ -7,11 +20,6 @@
       <button v-if="!storage.loading" @click="exitSafely()">{{ t('disk.exit') }}</button>
     </section>
     <template v-else>
-    <section v-if="recovered.length" class="disk-alert" role="alert">
-      <p>Не удалось вернуть буфер. Сохрани прежний текст до закрытия приложения.</p>
-      <textarea v-for="(text,i) in recovered" :key="i" readonly rows="3" style="width:100%" :value="text" @focus="selectText" />
-      <button @click="recovered=[]">Убрать восстановленный текст</button>
-    </section>
     <section v-if="conflicts.length" class="disk-alert" role="status">
       {{ t('quality.total', { n: conflicts.length }) }}
       <button v-for="r in conflicts.filter(r=>r.activation!=='typo')" :key="r.id"
@@ -121,7 +129,20 @@ async function copyPreview() {
 }
 
 type Fallback = { reason: string, text: string }
-const recovered = ref<string[]>([])
+const pendingClipboard=ref(0), clipBusy=ref(false), clipError=ref('')
+const clipChoice=ref<boolean|null>(null)
+async function resolveClip(){
+  if(clipBusy.value || clipChoice.value===null)return
+  clipBusy.value=true
+  try{
+    await invoke('resolve_clipboard',{discard:clipChoice.value})
+    clipChoice.value=null
+    clipError.value=''
+    pendingClipboard.value=await invoke<number>('clipboard_pending')
+    if(!pendingClipboard.value)fallback.value=null
+  }catch(e){clipError.value=String(e)}
+  finally{clipBusy.value=false}
+}
 const fallback = ref<Fallback | null>(null)
 function selectText(event: FocusEvent) { (event.target as HTMLTextAreaElement).select() }
 function discard(){if(window.confirm(t('disk.confirm')))void exitSafely(true)}
@@ -130,7 +151,9 @@ onMounted(async()=>{
   await listen<Display>('phrase-preview', e => {
     preview.value = { ...e.payload, text: e.payload.parts.join(''), busy: false, error: '', status: 'untouched' }
   })
-  await listen<string>('clipboard-recovery',e=>{recovered.value.push(e.payload)})
+  await listen<number>('clipboard-recovery',e=>{pendingClipboard.value=e.payload})
+  await listen('insertion-complete',()=>{fallback.value=null})
+  pendingClipboard.value=await invoke<number>('clipboard_pending').catch(()=>pendingClipboard.value)
   await listen<Fallback>('manual-insertion',e=>{fallback.value=e.payload})
   await listen('request-safe-exit',()=>{void exitSafely()})
   await listen<string>('storage-error',e=>{storage.systemError=e.payload})

@@ -16,9 +16,27 @@ pub fn cancel_render() {
 // The low-level keyboard hook sees our Backspaces too. Only exempt the
 // expected prefix of the current serialized paste, never a later user edit.
 static PASTE_ERASES: AtomicU64 = AtomicU64::new(0);
+// Keep the original generation for the entire attachment sequence. Ignore only
+// the ordered key-downs we are about to send, including on the first paste.
+// Zero means waiting for a reader. MAX means no attachment sequence.
+const INACTIVE: u64 = u64::MAX;
+static EXPECTED: AtomicU64 = AtomicU64::new(INACTIVE);
+fn consume_expected(event: &EventType, remaining: &AtomicU64) -> bool {
+    use RdevKey::*;
+    remaining
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| match (n, event) {
+            (INACTIVE, _) => None,
+            (1, EventType::KeyPress(KeyV)) => Some(0),
+            (2, EventType::KeyPress(ControlLeft | ControlRight | Unknown(17))) => Some(1),
+            (3.., EventType::KeyPress(Backspace)) => Some(n - 1),
+            _ => None,
+        })
+        .is_ok()
+}
 struct PasteEraseGuard;
 impl Drop for PasteEraseGuard {
     fn drop(&mut self) {
+        EXPECTED.store(INACTIVE, Ordering::SeqCst);
         PASTE_ERASES.store(0, Ordering::SeqCst);
     }
 }
@@ -36,14 +54,20 @@ fn cancels_render(event: &EventType, remaining: &AtomicU64) -> bool {
         _ => false,
     }
 }
-pub fn observe(event: &EventType) {
-    if cancels_render(event, &PASTE_ERASES) {
-        NAVIGATION.fetch_add(1, Ordering::SeqCst);
+pub fn observe(event: &EventType) -> bool {
+    if EXPECTED.load(Ordering::SeqCst) != INACTIVE {
+        if consume_expected(event, &EXPECTED) {
+            return true;
+        }
+        if matches!(event, EventType::ButtonPress(_) | EventType::KeyPress(_)) {
+            cancel_render();
+        }
+    } else if cancels_render(event, &PASTE_ERASES) {
+        cancel_render();
     }
+    false
 }
-pub fn take_recovery() -> Option<String> {
-    paste::take_recovery()
-}
+pub(crate) use paste::{count as backup_count, has_backup, resolve, PENDING};
 pub const LOST: &str = "Окно или поле ввода изменилось. Проверьте текст перед ручной вставкой.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -163,7 +187,7 @@ fn idle() -> bool {
     .iter()
     .all(|v| unsafe { GetAsyncKeyState(*v as i32) >= 0 })
 }
-fn send(events: &[INPUT], valid: &impl Fn() -> bool) -> Result<(), String> {
+fn send(events: &[INPUT], valid: &dyn Fn() -> bool) -> Result<(), String> {
     if !valid() || !idle() {
         return Err(LOST.into());
     }
@@ -195,9 +219,28 @@ pub fn insert(
     text: &str,
     len: usize,
     left: usize,
+    images: &[images::Screenshot],
     valid: impl Fn() -> bool,
     same_field: impl Fn() -> bool,
     epoch: impl Fn() -> u64,
+) -> Result<(), String> {
+    insert_with(
+        text, len, left, images, valid, same_field, epoch, idle, send,
+    )
+}
+
+// Inject the destination for end-to-end tests without touching the user's
+// focus, keyboard or clipboard.
+fn insert_with(
+    text: &str,
+    len: usize,
+    left: usize,
+    images: &[images::Screenshot],
+    valid: impl Fn() -> bool,
+    same_field: impl Fn() -> bool,
+    epoch: impl Fn() -> u64,
+    idle: impl Fn() -> bool,
+    mut send: impl FnMut(&[INPUT], &dyn Fn() -> bool) -> Result<(), String>,
 ) -> Result<(), String> {
     if text.is_empty() || text.contains('\0') {
         return Err("Пустой или недопустимый текст. Сокращение сохранено.".into());
@@ -211,18 +254,42 @@ pub fn insert(
     if !valid() {
         return Err(LOST.into());
     }
-    if !text.chars().any(char::is_control) && text.encode_utf16().count() <= 2048 {
+    if images.is_empty()
+        && !text.chars().any(char::is_control)
+        && text.encode_utf16().count() <= 2048
+    {
         return send(&batch(len, Some(text), left), &valid);
     }
+    let navigation = NAVIGATION.load(Ordering::SeqCst);
     let events = batch(len, None, 0);
+    let paste_only = batch(0, None, 0);
     let mut after = 0;
     let _reset = PasteEraseGuard;
+    if !images.is_empty() {
+        EXPECTED.store(0, Ordering::SeqCst);
+    }
     let mut dispatched = false;
-    paste::with_text(
+    paste::with_attachments(
         text,
-        || {
-            PASTE_ERASES.store(len as u64, Ordering::SeqCst);
-            send(&events, &|| valid() && paste::still_owned())?;
+        images,
+        |index| {
+            let first = index == 0;
+            let erase = if first { len as u64 } else { 0 };
+            send(if first { &events } else { &paste_only }, &|| {
+                if !paste::still_owned()
+                    || !valid()
+                    || navigation != NAVIGATION.load(Ordering::SeqCst)
+                    || !same_field()
+                {
+                    return false;
+                }
+                if images.is_empty() {
+                    PASTE_ERASES.store(erase, Ordering::SeqCst);
+                } else {
+                    EXPECTED.store(erase + 2, Ordering::SeqCst);
+                }
+                true
+            })?;
             dispatched = true;
             after = epoch();
             Ok(())
@@ -230,7 +297,7 @@ pub fn insert(
         &same_field,
     )
     .map_err(|reason| {
-        if dispatched && len > 0 {
+        if dispatched && len > 0 && images.is_empty() {
             format!(
                 "{reason} Сокращение могло уже удалиться. Проверьте поле перед ручной вставкой."
             )
@@ -238,7 +305,11 @@ pub fn insert(
             reason
         }
     })?;
-    if left > 0 && epoch() == after && same_field() {
+    if left > 0
+        && epoch() == after
+        && same_field()
+        && (images.is_empty() || (valid() && navigation == NAVIGATION.load(Ordering::SeqCst)))
+    {
         let mut keys = vec![];
         arrows(left, &mut keys);
         send(&keys, &|| same_field() && epoch() == after)?;
@@ -290,6 +361,30 @@ mod tests {
         ));
         assert!(cancels_render(&back, &n));
         assert!(cancels_render(&EventType::KeyPress(RdevKey::Tab), &n));
+    }
+    #[test]
+    fn attachment_sequence_exempts_only_expected_keys() {
+        use RdevKey::*;
+        let n = AtomicU64::new(4);
+        for key in [Backspace, Backspace, ControlLeft, KeyV] {
+            assert!(consume_expected(&EventType::KeyPress(key), &n));
+        }
+        for key in [KeyV, ControlLeft, Backspace, Tab] {
+            assert!(!consume_expected(&EventType::KeyPress(key), &n));
+        }
+        n.store(2, Ordering::SeqCst);
+        assert!(!consume_expected(&EventType::KeyPress(Backspace), &n));
+        assert!(consume_expected(&EventType::KeyPress(ControlLeft), &n));
+        assert!(consume_expected(&EventType::KeyPress(KeyV), &n));
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        let keys = batch(0, None, 0);
+        let pressed: Vec<_> = keys
+            .iter()
+            .map(|k| unsafe { k.Anonymous.ki })
+            .filter(|k| k.dwFlags & KEYEVENTF_KEYUP == 0)
+            .map(|k| k.wVk)
+            .collect();
+        assert_eq!(pressed, vec![VK_CONTROL, b'V' as u16]);
     }
     #[test]
     fn rejected_focus_never_injects() {

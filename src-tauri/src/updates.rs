@@ -169,7 +169,7 @@ mod tests {
         ));
         assert_eq!(
             updater["endpoints"],
-            serde_json::json!(["https://admin.lichtlab.ru/shustropis-v2.json"])
+            serde_json::json!(["https://github.com/likhtinr/smart-typer/releases/latest/download/latest.json"])
         );
     }
 }

@@ -68,7 +68,7 @@ fn valid(name: &str, bytes: &[u8]) -> Result<String> {
     let s = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     match name {
         RULES => {
-            decode::<Vec<ShortcutRule>>(s)?;
+            super::images::check_total(&decode::<Vec<ShortcutRule>>(s)?)?;
         }
         FOLDERS => {
             decode::<Vec<Folder>>(s)?;

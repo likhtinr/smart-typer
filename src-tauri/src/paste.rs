@@ -1,4 +1,4 @@
-//! Delayed CF_UNICODETEXT. Never take ownership of rich/unknown clipboard formats.
+//! Delayed text, PNG and DIB. Preserve supported clipboard formats together.
 //! Compare ownership while OpenClipboard is held, including on error paths.
 use super::*;
 #[cfg(not(test))]
@@ -17,10 +17,10 @@ fn current_target() -> Option<Target> {
     }
     capture()
 }
-thread_local! {static RECOVERY:RefCell<Option<String>>=const{RefCell::new(None)};}
-pub(super) fn take_recovery() -> Option<String> {
-    RECOVERY.with(|c| c.take())
-}
+#[path = "clipboard_snapshot.rs"]
+mod snapshot;
+pub(crate) use snapshot::{count, has_backup, resolve, PENDING};
+#[cfg(test)]
 unsafe fn decode_text(h: HGLOBAL) -> Option<String> {
     if h.is_null() {
         return None;
@@ -48,7 +48,6 @@ unsafe fn reader_allowed(target: Option<Target>) -> bool {
 }
 const TEXT: u32 = 13;
 const BUSY: &str = "Буфер обмена занят. Повторите вставку.";
-const RICH:&str="В буфере есть изображение, файл или форматированный текст. Для сохранности буфера используйте ручную вставку.";
 const FAILED: &str = "Не удалось подготовить буфер обмена.";
 const CHANGED: &str = "Буфер изменился. Новое содержимое оставлено без изменений. Проверьте поле.";
 struct Open;
@@ -107,53 +106,9 @@ impl Block {
         }
     }
 }
-fn plain(f: u32) -> bool {
-    matches!(f, 1 | 7 | 13 | 16)
-}
-fn snapshot() -> Result<Vec<(u32, Block)>, String> {
-    unsafe {
-        let mut formats = vec![];
-        let mut f = 0;
-        loop {
-            SetLastError(0);
-            f = EnumClipboardFormats(f);
-            if f == 0 {
-                if GetLastError() != 0 {
-                    return Err(FAILED.into());
-                }
-                break;
-            }
-            if !plain(f) {
-                return Err(RICH.into());
-            }
-            formats.push(f)
-        }
-        // Save Unicode first, including any text Windows synthesized from ANSI.
-        formats.sort_by_key(|f| *f != TEXT);
-        let mut saved = vec![];
-        for f in formats {
-            let h = GetClipboardData(f);
-            if h.is_null() {
-                return Err(FAILED.into());
-            }
-            let n = GlobalSize(h);
-            if n == 0 || n > 32 * 1024 * 1024 {
-                return Err(FAILED.into());
-            }
-            let p = GlobalLock(h);
-            if p.is_null() {
-                return Err(FAILED.into());
-            }
-            let b = Block::new(std::slice::from_raw_parts(p.cast(), n));
-            GlobalUnlock(h);
-            saved.push((f, b?));
-        }
-        Ok(saved)
-    }
-}
 struct Render {
     navigation: u64,
-    block: Block,
+    blocks: Vec<(u32, Block)>,
     read: Option<Instant>,
     sequence: u32,
     target: Option<Target>,
@@ -161,7 +116,16 @@ struct Render {
 }
 thread_local! {static DATA:RefCell<Option<Render>>=const{RefCell::new(None)};}
 unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESULT {
-    if msg == WM_RENDERFORMAT && a == TEXT as usize {
+    if msg == WM_DESTROYCLIPBOARD {
+        // EmptyClipboard also notifies us when WE advance to the next part.
+        // offer() installs fresh state only after that notification returns.
+        DATA.with(|c| {
+            if let Ok(mut slot) = c.try_borrow_mut() {
+                *slot = None;
+            }
+        });
+    }
+    if msg == WM_RENDERFORMAT {
         DATA.with(|cell| {
             let Ok(mut state) = cell.try_borrow_mut() else {
                 return;
@@ -169,12 +133,13 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
             if let Some(r) = state.as_mut() {
                 if r.navigation == NAVIGATION.load(Ordering::SeqCst)
                     && r.owner == w
-                    && r.read.is_none()
                     && r.target == current_target()
                     && !r.target.is_some_and(guard::native_password)
                     && reader_allowed(r.target)
                     && GetClipboardOwner() == w
-                    && r.block.publish(TEXT)
+                    && r.blocks.iter_mut().any(|(format, block)| {
+                        *format == a as u32 && !block.0.is_null() && block.publish(*format)
+                    })
                 {
                     r.sequence = GetClipboardSequenceNumber();
                     r.read = Some(Instant::now());
@@ -235,48 +200,152 @@ fn pump() {
 fn unchanged(owner: bool, expected: u32, current: u32) -> bool {
     owner && expected == current
 }
-fn ours(w: HWND) -> bool {
+// One fresh, private message-only owner window per operation. Windows may
+// advance the sequence when CloseClipboard synthesizes text/bitmap formats,
+// or after the consumer returns from WM_RENDERFORMAT. A sequence change by
+// itself is therefore not evidence of another copy. Revalidate under the
+// clipboard lock before every destructive operation. A new owner or a
+// WM_DESTROYCLIPBOARD notification always invalidates this offer.
+fn owner_live(w: HWND) -> bool {
+    unsafe {
+        GetClipboardOwner() == w && DATA.with(|c| c.borrow().as_ref().is_some_and(|r| r.owner == w))
+    }
+}
+fn owns_locked(w: HWND) -> bool {
+    if !owner_live(w) {
+        return false;
+    }
+    let current = unsafe { GetClipboardSequenceNumber() };
     DATA.with(|c| {
-        c.borrow().as_ref().is_some_and(|r| unsafe {
-            unchanged(
-                GetClipboardOwner() == w,
-                r.sequence,
-                GetClipboardSequenceNumber(),
-            )
-        })
+        let mut slot = c.borrow_mut();
+        let Some(r) = slot.as_mut() else { return false };
+        if unchanged(r.owner == w, r.sequence, current) {
+            return true;
+        }
+        let Ok(formats) = snapshot::enumerate() else {
+            return false;
+        };
+        let text = r.blocks.iter().any(|(f, _)| *f == TEXT);
+        let expected = |f: u32| {
+            r.blocks.iter().any(|(id, _)| *id == f)
+                || if text {
+                    matches!(f, 1 | 7 | 16)
+                } else {
+                    matches!(f, 2 | 17)
+                }
+        };
+        if !r.blocks.iter().all(|(f, _)| formats.contains(f)) || !formats.into_iter().all(expected)
+        {
+            return false;
+        }
+        r.sequence = current;
+        true
     })
 }
 pub(super) fn still_owned() -> bool {
-    DATA.with(|c| c.borrow().as_ref().is_some_and(|r| ours(r.owner)))
+    let Some(w) = DATA.with(|c| c.borrow().as_ref().map(|r| r.owner)) else {
+        return false;
+    };
+    if !owner_live(w) {
+        return false;
+    }
+    if DATA.with(|c| {
+        c.borrow()
+            .as_ref()
+            .is_some_and(|r| r.sequence == unsafe { GetClipboardSequenceNumber() })
+    }) {
+        return true;
+    }
+    let Ok(_open) = Open::acquire(w) else {
+        return false;
+    };
+    owns_locked(w)
 }
-fn restore(w: HWND, saved: &mut [(u32, Block)]) -> Result<(), String> {
-    for _ in 0..25 {
-        if let Ok(_open) = Open::acquire(w) {
-            if !ours(w) {
-                return Err(CHANGED.into());
-            }
-            if unsafe { EmptyClipboard() } == 0 {
-                continue;
-            }
-            let mut ok = true;
-            for (f, b) in saved.iter_mut() {
-                ok &= b.publish(*f)
-            }
-            return if ok {
-                Ok(())
-            } else {
-                Err("Не удалось вернуть все текстовые форматы буфера.".into())
-            };
+fn publish_saved(saved: &mut [(u32, Block)]) -> Result<(), String> {
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(FAILED.into());
+    }
+    for (f, b) in saved {
+        if !b.publish(*f) {
+            return Err(format!(
+                "Windows не вернула формат {} (код ошибки {}).",
+                *f,
+                unsafe { GetLastError() }
+            ));
         }
     }
-    Err("Не удалось восстановить буфер. Проверьте его содержимое.".into())
+    Ok(())
 }
+fn restore(w: HWND, saved: &mut [(u32, Block)]) -> Result<(), String> {
+    for _ in 0..5 {
+        if let Ok(_open) = Open::acquire(w) {
+            if !owns_locked(w) {
+                return Err(CHANGED.into());
+            }
+            return publish_saved(saved);
+        }
+    }
+    Err(BUSY.into())
+}
+#[cfg(test)]
 pub(super) fn with_text(
     text: &str,
     mut send: impl FnMut() -> Result<(), String>,
     same: &impl Fn() -> bool,
 ) -> Result<(), String> {
+    with_attachments(text, &[], |_| send(), same)
+}
+
+const DIB: u32 = 8;
+fn image_blocks(shot: &images::Screenshot) -> Result<Vec<(u32, Block)>, String> {
+    let (png, dib) = shot.clipboard_bytes()?;
+    let format = unsafe { RegisterClipboardFormatW(windows_sys::core::w!("PNG")) };
+    if format == 0 {
+        return Err(FAILED.into());
+    }
+    Ok(vec![(format, Block::new(&png)?), (DIB, Block::new(&dib)?)])
+}
+
+// The caller holds OpenClipboard. Install the delayed renderer before releasing
+// the lock, so a fast reader cannot get ahead of our ownership/sequence check.
+fn offer(
+    w: HWND,
+    target: Option<Target>,
+    navigation: u64,
+    blocks: Vec<(u32, Block)>,
+) -> Result<(), String> {
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(FAILED.into());
+    }
+    for (format, _) in &blocks {
+        unsafe {
+            SetClipboardData(*format, null_mut());
+        }
+    }
+    DATA.with(|c| {
+        *c.borrow_mut() = Some(Render {
+            blocks,
+            read: None,
+            sequence: unsafe { GetClipboardSequenceNumber() },
+            target,
+            navigation,
+            owner: w,
+        })
+    });
+    Ok(())
+}
+
+pub(super) fn with_attachments(
+    text: &str,
+    images: &[images::Screenshot],
+    mut send: impl FnMut(usize) -> Result<(), String>,
+    same: &impl Fn() -> bool,
+) -> Result<(), String> {
     let w = Owner::new()?;
+    let navigation = NAVIGATION.load(Ordering::SeqCst);
+    let target = current_target();
+    let current =
+        || same() && target == current_target() && navigation == NAVIGATION.load(Ordering::SeqCst);
     let bytes: Vec<u8> = text
         .replace("\r\n", "\n")
         .replace('\n', "\r\n")
@@ -284,76 +353,97 @@ pub(super) fn with_text(
         .chain([0])
         .flat_map(u16::to_le_bytes)
         .collect();
-    let block = Block::new(&bytes)?;
+    let first = vec![(TEXT, Block::new(&bytes)?)];
     let open = Open::acquire(w.0)?;
-    let mut saved = snapshot()?;
-    if !same() {
+    let original = snapshot::Snapshot::capture()?;
+    if !snapshot::can_retain(&original) {
+        return Err(format!("Достигнут лимит временных копий. {PENDING}"));
+    }
+    // Allocate every return handle before taking ownership. The original bytes
+    // survive even a partial SetClipboardData failure.
+    let mut saved = original.prepare()?;
+    if !current() {
         return Err(LOST.into());
     }
-    let navigation = NAVIGATION.load(Ordering::SeqCst);
-    let target = current_target();
-    let original = saved
-        .iter()
-        .find(|(f, _)| *f == TEXT)
-        .and_then(|(_, b)| unsafe { decode_text(b.0) });
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(FAILED.into());
-    }
-    unsafe {
-        SetClipboardData(TEXT, null_mut());
-    }
+    offer(w.0, target, navigation, first)?;
     drop(open);
-    DATA.with(|c| {
-        *c.borrow_mut() = Some(Render {
-            block,
-            read: None,
-            sequence: unsafe { GetClipboardSequenceNumber() },
-            target,
-            navigation,
-            owner: w.0,
-        })
-    });
-    let result = (|| {
-        if !ours(w.0) || unsafe { IsClipboardFormatAvailable(TEXT) } == 0 {
-            return Err(FAILED.into());
-        }
-        send()?;
-        let start = Instant::now();
-        loop {
-            pump();
-            if !ours(w.0) {
-                return Err(CHANGED.into());
+    // Keep one ownership interval. Never take the clipboard back from a new copy.
+    // Index zero is the text. Subsequent pastes must not erase the trigger again.
+    let mut dispatched = 0;
+    let result = (|| -> Result<(), String> {
+        for index in 0..=images.len() {
+            if index > 0 {
+                if !current() {
+                    return Err(LOST.into());
+                }
+                let blocks = image_blocks(&images[index - 1])?;
+                let _open = Open::acquire(w.0)?;
+                if !owns_locked(w.0) {
+                    return Err(CHANGED.into());
+                }
+                if !current() {
+                    return Err(LOST.into());
+                }
+                offer(w.0, target, navigation, blocks)?;
             }
-            if !same() || navigation != NAVIGATION.load(Ordering::SeqCst) {
+            if !owner_live(w.0)
+                || unsafe { IsClipboardFormatAvailable(if index == 0 { TEXT } else { DIB }) } == 0
+            {
+                return Err(FAILED.into());
+            }
+            if !current() {
                 return Err(LOST.into());
             }
-            if let Some(at) = DATA.with(|c| c.borrow().as_ref().and_then(|r| r.read)) {
-                if at.elapsed() >= Duration::from_millis(350) {
-                    return Ok(());
+            send(index)?;
+            dispatched = index + 1;
+            let start = Instant::now();
+            loop {
+                pump();
+                if !owner_live(w.0) {
+                    return Err(CHANGED.into());
                 }
-            } else if start.elapsed() > Duration::from_secs(3) {
-                return Err("Редактор не запросил текст. Проверьте поле.".into());
+                if !current() {
+                    return Err(LOST.into());
+                }
+                if let Some(at) = DATA.with(|c| c.borrow().as_ref().and_then(|r| r.read)) {
+                    if at.elapsed() >= Duration::from_millis(350) {
+                        break;
+                    }
+                } else if start.elapsed() > Duration::from_secs(3) {
+                    return Err(if index == 0 {
+                        "Редактор не запросил текст."
+                    } else {
+                        "Редактор не запросил изображение."
+                    }
+                    .into());
+                }
+                thread::sleep(Duration::from_millis(8));
             }
-            thread::sleep(Duration::from_millis(8));
         }
+        Ok(())
     })();
-    if let Err(e) = restore(w.0, &mut saved) {
-        if e != CHANGED || unsafe { GetClipboardOwner() == w.0 } {
-            RECOVERY.with(|c| *c.borrow_mut() = original)
+    let restored = restore(w.0, &mut saved).map_err(|e| {
+        if e == CHANGED && unsafe { GetClipboardOwner() != w.0 } {
+            return e;
         }
-        return Err(e);
-    }
-    result
+        snapshot::retain(original);
+        format!("{e} {PENDING}")
+    });
+    let outcome = match (result, restored) {
+        (Err(insert), Err(restore)) if insert != restore => Err(format!("{insert} {restore}")),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+        _ => Ok(()),
+    };
+    outcome.map_err(|e|{
+        if !images.is_empty() && dispatched>0 {
+            format!("{e} Текст мог уже вставиться. Попыток вставить скриншоты: {} из {}. Проверьте черновик и добавьте недостающие картинки вручную из редактора правила.",dispatched-1,images.len())
+        }else{e}
+    })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn refuse_images_files_html_and_custom_formats() {
-        for f in [2, 8, 15, 17, 0xc001] {
-            assert!(!plain(f))
-        }
-    }
     #[test]
     fn never_overwrite_new_copy() {
         assert!(!unchanged(true, 1, 2));
@@ -486,6 +576,47 @@ mod native {
         assert_eq!(result, Ok(()));
         assert_eq!(reader.unwrap().join().unwrap(), "раз\r\nдва");
         assert_eq!(get(), "Прежний текст 🙂");
+        let shot: images::Screenshot =
+            serde_json::from_value(serde_json::json!(images::test_png())).unwrap();
+        let mut readers = Vec::new();
+        with_attachments(
+            "draft",
+            &[shot.clone(), shot],
+            |index| {
+                readers.push(thread::spawn(move || {
+                    if index == 0 {
+                        assert_eq!(get(), "draft");
+                        return;
+                    }
+                    unsafe {
+                        let _open = Open::acquire(null_mut()).unwrap();
+                        let format = if index == 1 {
+                            RegisterClipboardFormatW(windows_sys::core::w!("PNG"))
+                        } else {
+                            DIB
+                        };
+                        let h = GetClipboardData(format);
+                        assert!(!h.is_null());
+                        let ptr = GlobalLock(h);
+                        assert!(!ptr.is_null());
+                        let data = std::slice::from_raw_parts(ptr.cast::<u8>(), GlobalSize(h));
+                        if index == 1 {
+                            assert!(data.starts_with(b"\x89PNG\r\n\x1a\n"));
+                        } else {
+                            assert_eq!(&data[40..44], &[77, 77, 77, 0]);
+                        }
+                        GlobalUnlock(h);
+                    }
+                }));
+                Ok(())
+            },
+            &|| true,
+        )
+        .unwrap();
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        assert_eq!(get(), "Прежний текст 🙂");
         assert!(with_text("cancel", || Err("blocked".into()), &|| true).is_err());
         assert_eq!(get(), "Прежний текст 🙂");
         assert!(with_text(
@@ -500,17 +631,38 @@ mod native {
         assert_eq!(get(), "copied during paste");
         let html = unsafe { RegisterClipboardFormatW(windows_sys::core::w!("HTML Format")) };
         assert_ne!(html, 0);
+        let (_, dib) =
+            serde_json::from_value::<images::Screenshot>(serde_json::json!(images::test_png()))
+                .unwrap()
+                .clipboard_bytes()
+                .unwrap();
         for (f, data) in [
             (html, b"<b>test</b>\0".to_vec()),
-            (15, vec![0; 32]),
-            (8, vec![0; 44]),
+            (15, fake::file_list()),
+            (DIB, dib),
         ] {
             put(source.0, f, &data);
-            let seq = unsafe { GetClipboardSequenceNumber() };
-            assert!(with_text("no", || panic!("must not inject"), &|| true).is_err());
-            assert_eq!(unsafe { GetClipboardSequenceNumber() }, seq);
-            assert_ne!(unsafe { IsClipboardFormatAvailable(f) }, 0);
+            assert!(with_text("test", || Err("blocked".into()), &|| true).is_err());
+            let _open = Open::acquire(null_mut()).unwrap();
+            let h = unsafe { GetClipboardData(f) };
+            assert!(!h.is_null());
+            unsafe {
+                assert!(GlobalSize(h) >= data.len());
+                let ptr = GlobalLock(h);
+                assert!(!ptr.is_null());
+                assert_eq!(
+                    std::slice::from_raw_parts(ptr.cast::<u8>(), data.len()),
+                    data
+                );
+                GlobalUnlock(h);
+            }
         }
+        let custom =
+            unsafe { RegisterClipboardFormatW(windows_sys::core::w!("Unknown test format")) };
+        put(source.0, custom, b"private");
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        assert!(with_text("no", || panic!("must not inject"), &|| true).is_err());
+        assert_eq!(unsafe { GetClipboardSequenceNumber() }, seq);
         let (tx, rx) = std::sync::mpsc::channel();
         let held = thread::spawn(move || {
             let _o = Open::acquire(null_mut()).unwrap();

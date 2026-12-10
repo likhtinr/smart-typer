@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod storage;
+mod images;
 mod updates;
 mod privacy;
 mod rules;
@@ -53,6 +54,8 @@ struct ShortcutRule {
     trigger: String,
     description: String,
     contents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "images::read")]
+    screenshots: Vec<images::Screenshot>,
     activation: String,
     #[serde(default = "default_delay")]
     delay: u64,
@@ -682,11 +685,37 @@ fn collect_ask_labels(rule: &ShortcutRule, vars: &HashMap<String, String>) -> Ve
 // --- ВСТАВКА ТЕКСТА ---
 
 static INSERT_LOCK: Mutex<()> = Mutex::new(());
+
+#[tauri::command]
+fn clipboard_pending(window: tauri::WebviewWindow) -> Result<usize, String> {
+    if window.label() != "main" {
+        return Err("Недоступно".into());
+    }
+    #[cfg(windows)]
+    return Ok(delivery::backup_count());
+    #[cfg(not(windows))]
+    Ok(0)
+}
+#[tauri::command]
+async fn resolve_clipboard(window: tauri::WebviewWindow, discard: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Недоступно".into());
+    }
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || delivery::resolve(discard))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    {
+        let _ = discard;
+        Ok(())
+    }
+}
 #[cfg(windows)]
 fn manual(app: &AppHandle, reason: String, text: &str) {
     use tauri_plugin_notification::NotificationExt;
-    if let Some(old) = delivery::take_recovery() {
-        let _ = app.emit_to("main", "clipboard-recovery", old);
+    if delivery::has_backup() {
+        let _ = app.emit_to("main", "clipboard-recovery", delivery::backup_count());
     }
     let _ = app.emit_to(
         "main",
@@ -813,10 +842,13 @@ fn execute_replacement(
     }
     let left = cursor.map_or(0, |n| n + usize::from(rule.add_space));
     let epoch = || state.lock().map_or(u64::MAX, |d| d.generation);
-    if let Err(e) = delivery::insert(&text, len, left, valid, || dest.matches(), epoch) {
+    if let Err(e) = delivery::insert(
+        &text, len, left, &rule.screenshots, valid, || dest.matches(), epoch,
+    ) {
         manual(app, e, &text);
         return;
     }
+    let _ = app.emit_to("main", "insertion-complete", ());
     if let Err(e) = persistence::record(app, rule, text.chars().count() as u64) {
         let _ = app.emit_to("main", "storage-error", e);
     }
@@ -1029,7 +1061,7 @@ fn callback(event: Event, state: &AppState, app: &AppHandle) {
         if let Ok(mut d)=state.lock(){d.input.key_seen();}
     }
     #[cfg(windows)]
-    delivery::observe(&event.event_type);
+    if delivery::observe(&event.event_type) { return; }
     // VK_PACKET is the Unicode input we generate. Never match it recursively.
     #[cfg(windows)]
     if matches!(event.event_type, EventType::KeyPress(RdevKey::Unknown(231))) {
@@ -1935,7 +1967,7 @@ fn main() {
             persistence::save_rules,
             persistence::sync_vars,
             persistence::retry_storage,
-            persistence::finish_exit,
+            persistence::finish_exit, clipboard_pending, resolve_clipboard,
             hide_window,
             toggle_pause,
             get_pause_status,
@@ -2011,6 +2043,7 @@ mod tests {
             trigger: trigger.to_string(),
             description: String::new(),
             contents: vec!["replacement".to_string()],
+            screenshots: vec![],
             activation: activation.to_string(),
             delay: 0,
             add_space: false,

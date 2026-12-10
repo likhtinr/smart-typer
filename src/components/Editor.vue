@@ -96,6 +96,8 @@
     </div>
   </div>
 
+    <Screenshots :key="store.activeShortcut.id" :rule="store.activeShortcut" />
+
     <!-- СПРАВКА ПО ПЕРЕМЕННЫМ ШАБЛОНА -->
     <div class="templates-help">
       <div class="templates-header" @click="showTemplatesHelp = !showTemplatesHelp">
@@ -202,6 +204,7 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { store } from '../store'
+import Screenshots from './Screenshots.vue'
 import { builtinTokenHelp } from '../tokens'
 import { toast } from '../toast'
 import { usable, issuesByRule, keyOf, incomplete } from '../ruleChecks'
